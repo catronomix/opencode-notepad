@@ -74,6 +74,7 @@ TUI to pick it up.
 | key                                       | action                                              |
 | ----------------------------------------- | --------------------------------------------------- |
 | <kbd>/note</kbd>, palette “Note”           | open the scratchpad for the current chat            |
+| <kbd>/note</kbd> <kbd>text</kbd>           | append `text` to the chat's note, without sending it |
 | <kbd>Esc</kbd>                             | close the filename dialog, else the scratchpad in one press; cancels a running call |
 | <kbd>Tab</kbd>                             | move focus between the editor and the button bar    |
 | <kbd>Return</kbd>                          | newline (the page takes it back from the host's `input.submit` binding) |
@@ -146,7 +147,9 @@ context by itself; the transmissions above are the requests themselves.
   shows the resolved directory. Default save name is exactly `NOTE.md`.
 - Both share one dialog: same box, same title/hint rows, and no
   path completions until something has been typed. While the dialog is open it
-  owns the keyboard — the note's textarea is blurred and not focusable.
+  owns the keyboard — the note's textarea is blurred and not focusable. Clicking
+  a completion row fills the field with that row's path and leaves the dialog
+  open; only <kbd>Return</kbd> or <kbd>Tab</kbd> commits.
 - A brand-new chat has no session yet; opening the note commits one through the
   API (no prompt, no model call) so the note has somewhere stable to live.
   Leaving a note that is still empty (not a single character) deletes that chat

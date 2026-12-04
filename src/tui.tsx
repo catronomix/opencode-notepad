@@ -30,7 +30,7 @@ import { execFileSync } from "node:child_process"
 import { indentFor, insertNewline, leadingWhitespace, pageRows, printable, selectionAfterWrap, shade, wrapSelection, wrapperFor } from "./editor.ts"
 import { FLAGS_KEY } from "./keys.ts"
 import { btwRequest, formatRequest, transcriptOf } from "./llm.ts"
-import { MAX_NOTE_BYTES, NOTE_TOO_LARGE, canMigrateLegacy, legacyNoteKey, listPathMatches, noteKey, noteTooLarge, readNoteFile, resolveNotePath, writeNoteFile, type PathMatch } from "./note.ts"
+import { MAX_NOTE_BYTES, NOTE_TOO_LARGE, appendNoteText, canMigrateLegacy, legacyNoteKey, listPathMatches, noteKey, noteTooLarge, readNoteFile, resolveNotePath, writeNoteFile, type PathMatch } from "./note.ts"
 import {
   DIALOG_HEIGHT,
   DIALOG_MATCH_ROWS,
@@ -46,6 +46,7 @@ import {
   insertRoute,
   loadPlan,
   panelWidth,
+  pickMatch,
   returnRoute,
   saveTarget,
   withoutFlag,
@@ -211,6 +212,47 @@ export default Plugin.define({
       } catch (error) {
         console.error("opencode-notepad: could not open the note", messageOf(error))
         context.ui.toast.show({ title: "Note", message: `Could not open the note: ${messageOf(error)}`, variant: "error" })
+      }
+    }
+
+    // ---- /note <text>: append to the chat's note ---------------------------
+    //
+    // The text never touches the chat: nothing is written to the prompt and no
+    // prompt is submitted, so the note stays out of the transcript.
+
+    /** The session whose note a slash command appends to: the chat on screen. */
+    const activeSession = (): string | undefined => {
+      const current = context.ui.router.current()
+      if (current.type === "session") return current.sessionID
+      const tabs = context.ui.tabs.enabled() ? context.ui.tabs.list() : []
+      return tabs.find((tab) => tab.active)?.sessionID
+    }
+
+    /**
+     * Appends `text` to the session's note, newline-separated. The same 1 MiB
+     * cap as every other write applies: a refused append leaves the note as it
+     * was. Never rejects: the command's promise is returned to the host.
+     */
+    const appendToNote = async (text: string) => {
+      const sessionID = activeSession()
+      if (!sessionID) {
+        context.ui.toast.show({ title: "Note", message: "Open a chat to append to its note", variant: "error" })
+        return
+      }
+      try {
+        const [stored, update] = context.storage.store(noteKey(sessionID), { initial: { text: "" } })
+        const next = appendNoteText(stored.text, text)
+        if (noteTooLarge(next)) {
+          context.ui.toast.show({ title: "Note", message: `Cannot append to the note: ${NOTE_TOO_LARGE}`, variant: "error" })
+          return
+        }
+        await update((draft) => {
+          draft.text = next
+        })
+        context.ui.toast.show({ title: "Note", message: "Appended to the note", variant: "success" })
+      } catch (error) {
+        console.error("opencode-notepad: could not append to the note", messageOf(error))
+        context.ui.toast.show({ title: "Note", message: `Could not append to the note: ${messageOf(error)}`, variant: "error" })
       }
     }
 
@@ -609,8 +651,14 @@ export default Plugin.define({
           group: "Note",
           bind: "ctrl+shift+n,alt+n",
           palette: true,
-          slash: { name: "note" },
-          run: () => open(),
+          slash: { name: "note", arguments: true },
+          // A bare `/note` still opens the page; text after it is appended to
+          // the note without ever reaching the prompt or the transcript.
+          run: (input?: string) => {
+            const text = (input ?? "").trim()
+            if (!text) return open()
+            return appendToNote(text)
+          },
         },
       ],
     }))
@@ -707,6 +755,8 @@ function Note(props: NoteProps) {
   const [_dialog, _setDialog] = createSignal<{ readonly kind: "save" | "load" } | null>(null)
   const [_dialogText, _setDialogText] = createSignal<DialogState>(emptyDialog())
   const [_matches, _setMatches] = createSignal<PathMatch[]>([])
+  /** The completion row last picked: it stays highlighted while it is listed. */
+  const [_selected, _setSelected] = createSignal(-1)
   const [_status, _setStatus] = createSignal("")
   const [_caretOn, _setCaretOn] = createSignal(true)
   const [_busy, _setBusy] = createSignal<{ readonly kind: "format" | "btw"; readonly label: string } | null>(null)
@@ -1169,6 +1219,8 @@ function Note(props: NoteProps) {
   const refreshMatches = () => {
     const state = dialog()
     _setMatches(state === null ? [] : dialogMatches(directory, dialogValue().text))
+    // The list is rebuilt for a new query, so the old row's highlight is gone.
+    _setSelected(-1)
   }
 
   const setDialogValue = (state: DialogState) => {
@@ -1217,6 +1269,20 @@ function Note(props: NoteProps) {
     if (!first) return
     const completed = applyCompletion(dialogQuery(), first.label)
     setDialogValue({ text: completed, caret: completed.length })
+  }
+
+  /**
+   * A click on a completion row fills the field with that row's path and
+   * leaves the dialog open: the same text Tab would complete to, never a
+   * commit. The highlight follows the entry into the rebuilt list.
+   */
+  function pickMatchRow(index: number) {
+    if (settling() || busy()) return
+    const match = _matches()[index]
+    if (!match) return
+    setDialogValue(pickMatch(dialogQuery(), match))
+    _setSelected(_matches().findIndex((entry) => entry.path === match.path))
+    sync()
   }
 
   function saveTo(target: string) {
@@ -1776,8 +1842,9 @@ function Note(props: NoteProps) {
       const match = rows[index]
       row.visible = match !== undefined
       if (!match) return
-      row.content = styled([{ text: `  ${match.label}` }])
-      row.fg = match.directory ? colors.muted : colors.text
+      const active = _selected() === index
+      row.content = styled([{ text: `  ${match.label}`, fg: active ? colors.panel : undefined, bg: active ? colors.accent : undefined }])
+      row.fg = active ? colors.panel : match.directory ? colors.muted : colors.text
     })
   }
 
@@ -1937,6 +2004,7 @@ function Note(props: NoteProps) {
             wrapMode="none"
             content=" "
             visible={false}
+            onMouseDown={() => pickMatchRow(index)}
           />
         ))}
       </box>

@@ -20,6 +20,15 @@ export function noteTooLarge(text: string): boolean {
   return Buffer.byteLength(text, "utf8") > MAX_NOTE_BYTES
 }
 
+/**
+ * A note with `addition` appended: a new line separates it from what is already
+ * there, so appending to an empty note leaves no leading blank line.
+ */
+export function appendNoteText(note: string, addition: string): string {
+  if (!note) return addition
+  return note.endsWith("\n") ? `${note}${addition}` : `${note}\n${addition}`
+}
+
 /** Resolves a user-typed path against the project directory. */
 export function resolveNotePath(cwd: string, target: string): string {
   return isAbsolute(target) ? target : resolve(cwd, target)

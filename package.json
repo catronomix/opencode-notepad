@@ -30,6 +30,7 @@
     "LICENSE"
   ],
   "scripts": {
+    "test": "node scripts/regression.mjs",
     "typecheck": "tsc --noEmit",
     "release-check": "node scripts/release-check.mjs",
     "prepack": "node scripts/release-check.mjs"

@@ -160,6 +160,16 @@ export interface DialogState {
 
 export const emptyDialog = (): DialogState => ({ text: "", caret: 0 })
 
+/**
+ * A clicked completion row fills the field exactly as Tab completes it: the
+ * row's label, with any `@` the user typed kept, and the caret at the end. It
+ * is a field edit, never a commit.
+ */
+export function pickMatch(query: string, match: PathMatch): DialogState {
+  const text = applyCompletion(query, match.label)
+  return { text, caret: text.length }
+}
+
 export type DialogResult =
   | { readonly type: "state"; readonly state: DialogState }
   | { readonly type: "commit" }
