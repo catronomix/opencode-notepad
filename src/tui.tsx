@@ -30,7 +30,7 @@ import { execFileSync } from "node:child_process"
 import { indentFor, insertNewline, leadingWhitespace, pageRows, printable, selectionAfterWrap, shade, wrapSelection, wrapperFor } from "./editor.ts"
 import { FLAGS_KEY } from "./keys.ts"
 import { btwRequest, formatRequest, transcriptOf } from "./llm.ts"
-import { MAX_NOTE_BYTES, NOTE_TOO_LARGE, appendNoteText, canMigrateLegacy, legacyNoteKey, listPathMatches, noteKey, noteTooLarge, readNoteFile, resolveNotePath, writeNoteFile, type PathMatch } from "./note.ts"
+import { MAX_NOTE_BYTES, NOTE_TOO_LARGE, appendNoteText, listPathMatches, noteKey, noteTooLarge, readNote, readNoteFile, resolveNotePath, writeNoteFile, type PathMatch } from "./note.ts"
 import {
   DIALOG_HEIGHT,
   DIALOG_MATCH_ROWS,
@@ -46,9 +46,10 @@ import {
   insertRoute,
   loadPlan,
   panelWidth,
-  pickMatch,
+  pickMatchAt,
   returnRoute,
   saveTarget,
+  slashNoteInput,
   withoutFlag,
   type ChatlessFlag,
   type DialogState,
@@ -240,8 +241,14 @@ export default Plugin.define({
         return
       }
       try {
+        // The same read the page does, so a note still under the legacy key is
+        // migrated first instead of being shadowed by an empty append.
+        const read = readNote(context.storage, sessionID)
+        if (read.migration) {
+          await read.migration.catch((error) => console.error("opencode-notepad: could not migrate the old note", messageOf(error)))
+        }
         const [stored, update] = context.storage.store(noteKey(sessionID), { initial: { text: "" } })
-        const next = appendNoteText(stored.text, text)
+        const next = appendNoteText(read.text || stored.text, text)
         if (noteTooLarge(next)) {
           context.ui.toast.show({ title: "Note", message: `Cannot append to the note: ${NOTE_TOO_LARGE}`, variant: "error" })
           return
@@ -655,9 +662,8 @@ export default Plugin.define({
           // A bare `/note` still opens the page; text after it is appended to
           // the note without ever reaching the prompt or the transcript.
           run: (input?: string) => {
-            const text = (input ?? "").trim()
-            if (!text) return open()
-            return appendToNote(text)
+            const plan = slashNoteInput(input)
+            return plan.kind === "append" ? appendToNote(plan.text) : open()
           },
         },
       ],
@@ -837,28 +843,19 @@ function Note(props: NoteProps) {
   }
 
   // Migration: notes written before the keys became reversible live under the
-  // old, lossy key. The text is copied into the new key and the old record is
-  // emptied, once, the first time a session is opened with an empty new note.
-  // Only a session ID the old segment encoded without loss is migrated: for any
-  // other ID the old key could name a different chat, so it is left alone. The
-  // host's TUI storage has no `remove`, so an old record cannot be deleted;
-  // emptying it is the closest the API allows (see README).
+  // old, lossy key. `readNote` copies the text into the new key and empties the
+  // old record, once, the first time a session is opened with an empty new
+  // note. Only a session ID the old segment encoded without loss is migrated:
+  // for any other ID the old key could name a different chat, so it is left
+  // alone. The host's TUI storage has no `remove`, so an old record cannot be
+  // deleted; emptying it is the closest the API allows (see README).
   let migratedText = ""
-  if (!stored.text && canMigrateLegacy(props.sessionID)) {
-    try {
-      const [legacy, setLegacy] = context.storage.store(legacyNoteKey(props.sessionID), { initial: { text: "" } })
-      if (legacy.text) {
-        migratedText = legacy.text
-        saveNote(migratedText)
-        Promise.resolve(
-          setLegacy((draft) => {
-            draft.text = ""
-          }),
-        ).catch((error) => console.error("opencode-notepad: could not empty the old note record", messageOf(error)))
-      }
-    } catch (error) {
-      console.error("opencode-notepad: could not migrate the old note", messageOf(error))
-    }
+  try {
+    const read = readNote(context.storage, props.sessionID)
+    migratedText = read.text
+    read.migration?.catch(reportSaveFailure)
+  } catch (error) {
+    console.error("opencode-notepad: could not migrate the old note", messageOf(error))
   }
   const initialText = stored.text || migratedText
   let latest = initialText
@@ -1279,8 +1276,9 @@ function Note(props: NoteProps) {
   function pickMatchRow(index: number) {
     if (settling() || busy()) return
     const match = _matches()[index]
-    if (!match) return
-    setDialogValue(pickMatch(dialogQuery(), match))
+    const picked = pickMatchAt(_matches(), index, dialogQuery())
+    if (!match || !picked) return
+    setDialogValue(picked)
     _setSelected(_matches().findIndex((entry) => entry.path === match.path))
     sync()
   }

@@ -7,6 +7,8 @@
 import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, statSync, writeFileSync } from "node:fs"
 import { dirname, isAbsolute, resolve } from "node:path"
 
+import { canMigrateLegacy, legacyNoteKey, noteKey } from "./keys.ts"
+
 export { NOTE_KEY_PREFIX, canMigrateLegacy, decodeSessionID, encodeSessionID, isStorageSegment, legacyNoteKey, noteKey, storageSegment } from "./keys.ts"
 
 /** The largest a note or a loaded file may be; anything bigger is refused. */
@@ -32,6 +34,49 @@ export function appendNoteText(note: string, addition: string): string {
 /** Resolves a user-typed path against the project directory. */
 export function resolveNotePath(cwd: string, target: string): string {
   return isAbsolute(target) ? target : resolve(cwd, target)
+}
+
+/** The slice of the host's TUI storage a note needs: one durable `{ text }` record. */
+export interface NoteStore {
+  store(
+    key: string,
+    options: { readonly initial: { text: string } },
+  ): readonly [{ readonly text: string }, (mutation: (draft: { text: string }) => void) => Promise<void>]
+}
+
+/** A note read, plus the writes a one-time legacy migration still has to land. */
+export interface NoteRead {
+  /** The note's text, legacy text included when it was migrated. */
+  readonly text: string
+  /** Copying a legacy note into the new key and emptying the old record. */
+  readonly migration?: Promise<void>
+}
+
+/**
+ * Reads a session's note, migrating a note written under the pre-encoding key
+ * the first time the new key is empty.
+ *
+ * Every reader goes through here - opening the page and `/note <text>` both -
+ * so an append can never shadow a legacy record: the copy lands in the new key
+ * and the old record is emptied, exactly as opening the page does. The copy is
+ * issued before the old record is emptied, and both are resolved by the single
+ * returned promise, so a caller that appends can wait for the migration and
+ * write over a settled note rather than race it.
+ */
+export function readNote(storage: NoteStore, sessionID: string): NoteRead {
+  const [stored, update] = storage.store(noteKey(sessionID), { initial: { text: "" } })
+  if (stored.text || !canMigrateLegacy(sessionID)) return { text: stored.text }
+  const [legacy, emptyLegacy] = storage.store(legacyNoteKey(sessionID), { initial: { text: "" } })
+  const text = legacy.text
+  if (!text) return { text: "" }
+  const migration = update((draft) => {
+    draft.text = text
+  }).then(() =>
+    emptyLegacy((draft) => {
+      draft.text = ""
+    }),
+  )
+  return { text, migration }
 }
 
 /** A load that succeeded, or the reason it was refused (shown to the user). */

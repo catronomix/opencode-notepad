@@ -37,6 +37,9 @@ An OpenCode plugin (`opencode-notepad`) with two parts:
 
 ```sh
 npx tsc --noEmit
+npm test
 ```
 
-No test tooling is shipped. Verify UI changes against a real TUI session.
+`npm test` runs the focused regressions in `scripts/regression.mjs` (Node's own
+type stripping, hence `>=22.18`). `scripts/` is outside `files`, so none of it is
+shipped. Verify UI changes against a real TUI session.

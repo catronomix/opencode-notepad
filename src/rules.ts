@@ -170,6 +170,24 @@ export function pickMatch(query: string, match: PathMatch): DialogState {
   return { text, caret: text.length }
 }
 
+/**
+ * A click on completion row `index`: the row picked, or nothing when the list
+ * has no such row (the click landed on a row that has since been dropped).
+ */
+export function pickMatchAt(matches: readonly PathMatch[], index: number, query: string): DialogState | undefined {
+  const match = matches[index]
+  return match ? pickMatch(query, match) : undefined
+}
+
+/** What a `/note` command with `input` does: open on a bare command, else append. */
+export type SlashNotePlan = { readonly kind: "open" } | { readonly kind: "append"; readonly text: string }
+
+/** A bare `/note` opens the page; text after it is appended to the note. */
+export function slashNoteInput(input: string | undefined): SlashNotePlan {
+  const text = (input ?? "").trim()
+  return text ? { kind: "append", text } : { kind: "open" }
+}
+
 export type DialogResult =
   | { readonly type: "state"; readonly state: DialogState }
   | { readonly type: "commit" }
