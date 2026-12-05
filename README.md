@@ -7,25 +7,18 @@
 [![license](https://img.shields.io/npm/l/@catronomix/opencode-notepad?cacheSeconds=3600)](LICENSE)
 [![node](https://img.shields.io/node/v/@catronomix/opencode-notepad?cacheSeconds=3600)](https://nodejs.org)
 
-A per-chat scratchpad for the OpenCode terminal UI. Press `/note` (or the palette
-command) and a near-fullscreen editor opens over the chat: write, mark a
-selection, wrap it in Markdown, save it to a file, or hand it to the model. The
-note is never written into a session message, and it stays out of the chat
-context unless you insert it or send it to a model (see [Privacy](#privacy)).
+Your chat is not a notepad — but your thoughts do not always arrive as messages.
 
-Each chat has its own note. Notes keyed by session live in the plugin's durable
-store on disk, not in the conversation, so they survive restarts and never cost
-context.
+Drafting a prompt, collecting context, keeping a checklist, stashing a snippet
+for later: all of that used to mean polluting the transcript with messages you
+never wanted to send, or losing the text the moment the tab closed. `notepad`
+gives every chat its own scratchpad. Press `/note`, write in a calm full-screen
+editor, and keep the whole thing out of the conversation — and out of your
+context window (see [Privacy](#privacy)) — until you decide it belongs there.
 
-Loading a file is bounded: anything that is not a regular file, is larger than
-1 MiB, or contains NUL bytes is refused with a status line and an error toast,
-and the note is left exactly as it was. The note itself is held to the same 1
-MiB: a paste that would grow past it is refused, and text that grows past it is
-kept in the editor but not written to the store, with the same status line and
-toast — closing the page discards that text, since the toast already fired while
-typing and the store keeps the last note under the cap.
-
-
+When it is ready, insert it into the prompt, save it to a file, or hand it to a
+model. Until then it just sits there, one keystroke away, surviving restarts and
+costing no tokens.
 
 ## Install
 
@@ -138,6 +131,13 @@ context by itself; the transmissions above are the requests themselves.
   70% width and height, at least 80 columns wide and never wider than the
   terminal. The TUI plugin API has no floating layer above the chat, so the chat
   is hidden while the note is open.
+- Loading and writing are bounded. A file load is refused — status line, error
+  toast, note left exactly as it was — when the path is not a regular file, is
+  larger than 1 MiB, or contains NUL bytes. The note itself is held to the same
+  1 MiB: a paste that would grow past it is refused, and text kept in the editor
+  past the cap is not written to the store; closing the page discards that text,
+  since the toast already fired while typing and the store keeps the last note
+  under the cap.
 - `Insert` returns to the note's own chat, waits for its prompt to come back, and
   writes into that edit buffer; the note stays there for the next message. When
   no prompt is found the page says so in a toast and inserts nothing — it never
