@@ -769,6 +769,36 @@ export default Plugin.define({
       return dispose
     })
 
+    // TEMP-DEBUG: temporary diagnostic snapshot shown as toasts (remove after diagnosis). // TEMP-DEBUG
+    const debugSnapshot = async () => { // TEMP-DEBUG
+      try { // TEMP-DEBUG
+        const route = context.ui.router.current() // TEMP-DEBUG
+        const tabsOn = context.ui.tabs.enabled() // TEMP-DEBUG
+        const tabList = tabsOn ? context.ui.tabs.list() : [] // TEMP-DEBUG
+        const pairs = tabList.map((t) => `${short(t.sessionID)}:${t.active ? 1 : 0}`).join(",") // TEMP-DEBUG
+        context.ui.toast.show({ title: "Note debug 1/3", message: `route=${route.type} tabs=${tabsOn ? "on" : "off"} n=${tabList.length} ${pairs}`.slice(0, 290) }) // TEMP-DEBUG
+        const resolved = activeSession() // TEMP-DEBUG
+        const dir = noteDirectory(undefined) // TEMP-DEBUG
+        const tail = dirTail(dir) // TEMP-DEBUG
+        const [homeRec] = context.storage.store(homeAppendKey(dir), { initial: { sessionID: "" } }) // TEMP-DEBUG
+        const homeID = homeRec.sessionID // TEMP-DEBUG
+        context.ui.toast.show({ title: "Note debug 2/3", message: `active=${resolved ? short(resolved) : "none"} dir=${tail} home=${homeID ? short(homeID) : "empty"}`.slice(0, 290) }) // TEMP-DEBUG
+        let liveness = "skip" // TEMP-DEBUG
+        if (homeID) { // TEMP-DEBUG
+          try { // TEMP-DEBUG
+            await context.client.session.get({ sessionID: homeID }) // TEMP-DEBUG
+            liveness = "alive" // TEMP-DEBUG
+          } catch (e) { // TEMP-DEBUG
+            liveness = `gone:${short(messageOf(e))}`.slice(0, 60) // TEMP-DEBUG
+          } // TEMP-DEBUG
+        } // TEMP-DEBUG
+        const pending = flags.pending // TEMP-DEBUG
+        const match = resolved ? pending.some((f) => f.sessionID === resolved) : false // TEMP-DEBUG
+        context.ui.toast.show({ title: "Note debug 3/3", message: `home-get=${liveness} flags=${pending.length} match=${match ? "yes" : "no"}`.slice(0, 290) }) // TEMP-DEBUG
+      } catch (error) { // TEMP-DEBUG
+        try { context.ui.toast.show({ title: "Note debug", message: `snapshot failed: ${messageOf(error)}`.slice(0, 290) }) } catch { /* ignore */ } // TEMP-DEBUG
+      } // TEMP-DEBUG
+    } // TEMP-DEBUG
     context.keymap.layer(() => ({
       mode: "global",
       priority: 10,
@@ -788,6 +818,14 @@ export default Plugin.define({
             return plan.kind === "append" ? appendToNote(plan.text) : open()
           },
         },
+        {
+          id: "opencode-notepad.debug-snapshot", // TEMP-DEBUG
+          title: "Note debug snapshot", // TEMP-DEBUG
+          group: "Note", // TEMP-DEBUG
+          palette: true, // TEMP-DEBUG
+          slash: { name: "notedebug" }, // TEMP-DEBUG
+          run: () => debugSnapshot(), // TEMP-DEBUG
+        }, // TEMP-DEBUG
       ],
     }))
 
