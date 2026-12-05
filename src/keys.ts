@@ -65,16 +65,6 @@ export function noteKey(sessionID: string): string {
  */
 export const FLAGS_KEY = `${NOTE_KEY_PREFIX}-flags.pending`
 
-/**
- * Key of the record naming the chat a home-screen `/note <text>` appends to.
- * One per directory, so appends from different projects never share a chat.
- * The directory is encoded like a session ID: hex is always a valid segment and
- * the mapping is injective, so two directories cannot collide.
- */
-export function homeAppendKey(directory: string): string {
-  return `${NOTE_KEY_PREFIX}-home.${encodeSessionID(directory)}`
-}
-
 /** The pre-encoding key for a session, read only when migrating an old note. */
 export function legacyNoteKey(sessionID: string): string {
   return `${NOTE_KEY_PREFIX}.${storageSegment(sessionID)}`
