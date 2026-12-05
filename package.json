@@ -1,6 +1,6 @@
 {
   "name": "@catronomix/opencode-notepad",
-  "version": "0.1.4",
+  "version": "0.2.0",
   "description": "Per-chat scratchpad overlay for opencode: insert, save, load, format and /btw without touching the chat transcript",
   "license": "MIT",
   "author": "catronomix",
@@ -10,6 +10,9 @@
     "url": "git+https://github.com/catronomix/opencode-notepad.git"
   },
   "homepage": "https://github.com/catronomix/opencode-notepad#readme",
+  "publishConfig": {
+    "access": "public"
+  },
   "bugs": {
     "url": "https://github.com/catronomix/opencode-notepad/issues"
   },
