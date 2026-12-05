@@ -776,13 +776,11 @@ export default Plugin.define({
         const tabsOn = context.ui.tabs.enabled() // TEMP-DEBUG
         const tabList = tabsOn ? context.ui.tabs.list() : [] // TEMP-DEBUG
         const pairs = tabList.map((t) => `${short(t.sessionID)}:${t.active ? 1 : 0}`).join(",") // TEMP-DEBUG
-        context.ui.toast.show({ title: "Note debug 1/3", message: `route=${route.type} tabs=${tabsOn ? "on" : "off"} n=${tabList.length} ${pairs}`.slice(0, 290) }) // TEMP-DEBUG
         const resolved = activeSession() // TEMP-DEBUG
         const dir = noteDirectory(undefined) // TEMP-DEBUG
         const tail = dirTail(dir) // TEMP-DEBUG
         const [homeRec] = context.storage.store(homeAppendKey(dir), { initial: { sessionID: "" } }) // TEMP-DEBUG
         const homeID = homeRec.sessionID // TEMP-DEBUG
-        context.ui.toast.show({ title: "Note debug 2/3", message: `active=${resolved ? short(resolved) : "none"} dir=${tail} home=${homeID ? short(homeID) : "empty"}`.slice(0, 290) }) // TEMP-DEBUG
         let liveness = "skip" // TEMP-DEBUG
         if (homeID) { // TEMP-DEBUG
           try { // TEMP-DEBUG
@@ -794,7 +792,8 @@ export default Plugin.define({
         } // TEMP-DEBUG
         const pending = flags.pending // TEMP-DEBUG
         const match = resolved ? pending.some((f) => f.sessionID === resolved) : false // TEMP-DEBUG
-        context.ui.toast.show({ title: "Note debug 3/3", message: `home-get=${liveness} flags=${pending.length} match=${match ? "yes" : "no"}`.slice(0, 290) }) // TEMP-DEBUG
+        const g = liveness.startsWith("gone") ? "gone" : liveness // TEMP-DEBUG
+        context.ui.toast.show({ title: "Note debug", message: `r=${route.type} t=${tabsOn ? "on" : "off"} n=${tabList.length} [${pairs}] | a=${resolved ? short(resolved) : "none"} d=${tail} h=${homeID ? short(homeID) : "empty"} | g=${g} f=${pending.length} m=${match ? "yes" : "no"}`.slice(0, 290) }) // TEMP-DEBUG
       } catch (error) { // TEMP-DEBUG
         try { context.ui.toast.show({ title: "Note debug", message: `snapshot failed: ${messageOf(error)}`.slice(0, 290) }) } catch { /* ignore */ } // TEMP-DEBUG
       } // TEMP-DEBUG
