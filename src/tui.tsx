@@ -326,6 +326,20 @@ export default Plugin.define({
           draft.text = next
         })
         if (target.created) void flagSession(sessionID)
+        else {
+          // A visible chat `/note` appended to may itself be a fresh tab whose
+          // only content is the note: flag it so closing the tab asks the
+          // chat-less question. A chat already in use is never chat-less (the
+          // watcher unflags used chats), so only a still-messageless chat is
+          // flagged. The existing check re-verifies before asking.
+          let used = false
+          try {
+            used = context.data.session.message.list(sessionID).length > 0
+          } catch {
+            used = false
+          }
+          if (!used) void flagSession(sessionID)
+        }
         context.ui.toast.show({ title: "Note", message: "Appended to the note", variant: "success" })
       } catch (error) {
         if (target?.created) dropHomeSession(directory, target.sessionID)
