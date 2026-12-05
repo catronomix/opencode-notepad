@@ -57,6 +57,12 @@ import {
 
 const PAGE = "opencode-notepad"
 
+const short = (id: string): string => id.slice(0, 12)
+const dirTail = (d: string): string => d.split(/[\\/]/).filter(Boolean).slice(-2).join("/")
+const debug = (...a: readonly unknown[]): void => {
+  try { if ((process as unknown as { env?: Record<string, string> }).env?.OPENCODE_NOTEPAD_DEBUG) console.error("[opencode-notepad debug]", ...a) } catch { /* no process in sandbox */ }
+}
+
 const BUTTONS = [
   { key: "i", label: "nsert", title: "Insert the note into the chat input" },
   { key: "c", label: "lear", title: "Clear the note" },
@@ -98,6 +104,7 @@ const messageOf = (error: unknown): string => (error instanceof Error ? error.me
 export default Plugin.define({
   id: "opencode-notepad.tui",
   async setup(context) {
+    console.error("opencode-notepad: setup (homeAppend+reuse+flag-on-append active)")
     // The page is a fresh component on every open; this is the state a route
     // reload cannot carry (renderable identity).
     let page: PageState | undefined
@@ -199,12 +206,13 @@ export default Plugin.define({
           // Home screen: reuse the home-append chat the way `appendToNote`
           // does, so an append followed by an open lands on the same note
           // instead of stranding the text in an invisible session.
+          debug("open", { activeTab: undefined, path: "homeAppend-reuse" })
           const target = await homeAppendSession(directory)
           if (!target) return
           sessionID = target.sessionID
           created = target.created
           directory = noteDirectory(sessionID)
-        }
+        } else debug("open", { activeTab: short(activeTab ?? ""), path: "active-tab" })
         page = { sessionID, created, origin, directory }
         context.ui.router.navigate({ type: "plugin", name: PAGE, data: { sessionID, created, directory } })
         // A flag whose chat is gone is not worth a question later. Checked here
@@ -224,9 +232,11 @@ export default Plugin.define({
     /** The session whose note a slash command appends to: the chat on screen. */
     const activeSession = (): string | undefined => {
       const current = context.ui.router.current()
-      if (current.type === "session") return current.sessionID
-      const tabs = context.ui.tabs.enabled() ? context.ui.tabs.list() : []
-      return tabs.find((tab) => tab.active)?.sessionID
+      const enabled = context.ui.tabs.enabled()
+      const tabs = enabled ? context.ui.tabs.list() : []
+      const found = current.type === "session" ? current.sessionID : tabs.find((tab) => tab.active)?.sessionID
+      debug("activeSession", { route: current.type, id: current.type === "session" ? short(current.sessionID) : undefined, tabs: enabled, list: tabs.map((t) => `${short(t.sessionID)}:${t.active ? 1 : 0}`) })
+      return found
     }
 
     /** The chat an append lands in, and whether this call had to commit it. */
@@ -250,8 +260,10 @@ export default Plugin.define({
           // The record outlives the chat: only the server can say it is still
           // there, and a deleted one is replaced rather than appended to.
           await context.client.session.get({ sessionID: known })
+          debug("homeAppend", { dir: dirTail(directory), stored: "hit", get: "ok", id: short(known) })
           return { sessionID: known, created: false }
         } catch (error) {
+          debug("homeAppend", { dir: dirTail(directory), stored: "hit", get: "gone" })
           console.error("opencode-notepad: the stored home-screen chat is gone", messageOf(error))
         }
       }
@@ -276,6 +288,7 @@ export default Plugin.define({
         context.ui.toast.show({ title: "Note", message: `Could not start a session: ${messageOf(error)}`, variant: "error" })
         return undefined
       }
+      debug("homeAppend", { dir: dirTail(directory), stored: known ? "stale" : "miss", created: short(created.id) })
       return { sessionID: created.id, created: true }
     }
 
@@ -309,6 +322,7 @@ export default Plugin.define({
         target = visible ? { sessionID: visible, created: false } : await homeAppendSession(directory)
         if (!target) return
         const sessionID = target.sessionID
+        debug("append", { id: short(sessionID), created: target.created, flag: target.created ? "yes" : "if-unused" })
         // The same read the page does, so a note still under the legacy key is
         // migrated first instead of being shadowed by an empty append.
         const read = readNote(context.storage, sessionID)
@@ -593,6 +607,7 @@ export default Plugin.define({
         if (open) {
           // The chat is on screen again; a later close starts a new edge.
           seenOpen.add(sessionID)
+          debug("chatless", { id: short(sessionID), why: "tab-back" })
           return
         }
         // Neither the note nor the chat itself may be on screen: a dialog over
@@ -600,8 +615,10 @@ export default Plugin.define({
         // one over the note page.
         if (onPage() || onChat(sessionID)) {
           seenOpen.add(sessionID)
+          debug("chatless", { id: short(sessionID), why: "covered" })
           return
         }
+        debug("chatless", { id: short(sessionID), why: "tab-gone-checking" })
         void checkChatless(sessionID)
       }, 250)
       pendingChecks.set(sessionID, timer)
@@ -624,6 +641,7 @@ export default Plugin.define({
       if (asking || settlingChats.has(sessionID)) {
         // Held back rather than dropped: the flag write that ends the question
         // in flight re-runs the effect, which asks about this one then.
+        debug("chatless", { id: short(sessionID), why: "asking-held" })
         if (asking) seenOpen.add(sessionID)
         return
       }
@@ -642,6 +660,7 @@ export default Plugin.define({
         }
         if (stopped) return
         if (messages.length > 0) {
+          debug("chatless", { id: short(sessionID), why: "has-messages" })
           await unflagSession(sessionID)
           return
         }
@@ -654,6 +673,7 @@ export default Plugin.define({
         }
         seenOpen.delete(sessionID)
         asking = true
+        debug("chatless", { id: short(sessionID), why: "asking-user" })
         let confirmed: boolean | undefined
         try {
           confirmed = await context.ui.dialog.confirm({
@@ -732,12 +752,16 @@ export default Plugin.define({
           }
           if (used) {
             seenOpen.delete(sessionID)
+            debug("chatless", { id: short(sessionID), why: "has-messages" })
             void unflagSession(sessionID)
             continue
           }
           // `scheduleCheck` re-adds the edge when the tab is only away for a
           // moment, so a real close still asks afterwards.
-          if (!seenOpen.has(sessionID)) continue
+          if (!seenOpen.has(sessionID)) {
+            debug("chatless", { id: short(sessionID), why: "never-seen-open" })
+            continue
+          }
           seenOpen.delete(sessionID)
           scheduleCheck(sessionID)
         }
