@@ -155,6 +155,29 @@ export default Plugin.define({
     }
 
     /**
+     * The directory a note resolves files against, never `process.cwd()` (which
+     * is only the directory the TUI was launched in). The host publishes it as a
+     * `LocationRef`: the session record carries it per chat, `context.location`
+     * for the screen being shown, and `data.location.default()` for the project.
+     * Read, in that order; the launch directory is the last resort.
+     */
+    const noteDirectory = (sessionID: string | undefined): string => {
+      let directory: string
+      try {
+        directory = context.location?.directory ?? context.data.location.default().directory
+      } catch {
+        directory = process.cwd()
+      }
+      if (!sessionID) return directory
+      try {
+        return context.data.session.get(sessionID)?.location.directory ?? directory
+      } catch {
+        // The session record is a convenience: the project directory will do.
+        return directory
+      }
+    }
+
+    /**
      * Opens the page. Never rejects: the keymap command returns its promise to
      * the host, so every failure (route, location, session creation) is caught
      * here and reported instead of becoming an unhandled rejection.
@@ -171,26 +194,7 @@ export default Plugin.define({
         const origin: Route = activeTab ? { type: "session", sessionID: activeTab } : { type: "home" }
         let sessionID = activeTab
         let created = false
-        // Files resolve against the chat's own working directory, never against
-        // `process.cwd()` (which is only the directory the TUI was launched in).
-        // The host publishes that directory as a `LocationRef`: the session record
-        // carries it per chat, `context.location` for the screen being shown, and
-        // `data.location.default()` for the project. Read, in that order.
-        const projectDirectory = (): string => {
-          try {
-            return context.location?.directory ?? context.data.location.default().directory
-          } catch {
-            return process.cwd()
-          }
-        }
-        let directory = projectDirectory()
-        if (sessionID) {
-          try {
-            directory = context.data.session.get(sessionID)?.location.directory ?? directory
-          } catch {
-            // The session record is a convenience: the project directory will do.
-          }
-        }
+        let directory = noteDirectory(sessionID)
         if (!sessionID) {
           // A brand-new chat has no session yet. Committing one through the API
           // (no prompt, no model call) is what gives the note a stable home. Its
@@ -232,13 +236,23 @@ export default Plugin.define({
     /**
      * Appends `text` to the session's note, newline-separated. The same 1 MiB
      * cap as every other write applies: a refused append leaves the note as it
-     * was. Never rejects: the command's promise is returned to the host.
+     * was. On the home screen there is no chat to append to, so this commits one
+     * the way `open()` does — but it never navigates and never focuses a tab:
+     * the text lands in a note and the screen stays where it was. Never rejects:
+     * the command's promise is returned to the host.
      */
     const appendToNote = async (text: string) => {
-      const sessionID = activeSession()
+      let sessionID = activeSession()
       if (!sessionID) {
-        context.ui.toast.show({ title: "Note", message: "Open a chat to append to its note", variant: "error" })
-        return
+        // No prompt, no model call: committing a session is what gives the note
+        // a stable storage key.
+        try {
+          const session = await context.client.session.create({ location: { directory: noteDirectory(undefined) } })
+          sessionID = session.id
+        } catch (error) {
+          context.ui.toast.show({ title: "Note", message: `Could not start a session: ${messageOf(error)}`, variant: "error" })
+          return
+        }
       }
       try {
         // The same read the page does, so a note still under the legacy key is
