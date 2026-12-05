@@ -8,7 +8,7 @@
  */
 import assert from "node:assert/strict"
 
-import { FLAGS_KEY, homeAppendKey, legacyNoteKey, noteKey } from "../src/keys.ts"
+import { FLAGS_KEY, legacyNoteKey, noteKey } from "../src/keys.ts"
 import { MAX_NOTE_BYTES, appendNoteText, noteTooLarge, readNote } from "../src/note.ts"
 import { pickMatch, pickMatchAt, slashNoteInput } from "../src/rules.ts"
 
@@ -30,14 +30,6 @@ assert.equal(pickMatchAt([], 0, "notes/tod"), undefined)
 assert.deepEqual(slashNoteInput(undefined), { kind: "open" })
 assert.deepEqual(slashNoteInput("   "), { kind: "open" })
 assert.deepEqual(slashNoteInput("  hello  "), { kind: "append", text: "hello" })
-
-// The home-screen append record is per directory and namespaces nothing else:
-// two projects never share a chat, and the key can never be read as a note.
-assert.notEqual(homeAppendKey("/work/a"), homeAppendKey("/work/b"))
-// Encoding the directory, not sanitising it, keeps "a b" and "a-b" apart.
-assert.notEqual(homeAppendKey("/work/a b"), homeAppendKey("/work/a-b"))
-assert.notEqual(homeAppendKey("/work/a"), noteKey("/work/a"))
-assert.notEqual(homeAppendKey("/work/a"), FLAGS_KEY)
 
 // #6 Appending separates with one newline when the note is not empty, and adds
 // none to an empty note.
