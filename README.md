@@ -74,7 +74,7 @@ TUI to pick it up.
 | key                                       | action                                              |
 | ----------------------------------------- | --------------------------------------------------- |
 | <kbd>/note</kbd>, palette “Note”           | open the scratchpad for the current chat            |
-| <kbd>/note</kbd> <kbd>text</kbd>           | append `text` to the chat's note (on the home screen: to a new chat's note), without sending it |
+| <kbd>/note</kbd> <kbd>text</kbd>           | append `text` to the chat's note; on the home screen to the note of one chat per directory, created on first use and reused after, without sending it |
 | <kbd>Esc</kbd>                             | close the filename dialog, else the scratchpad in one press; cancels a running call |
 | <kbd>Tab</kbd>                             | move focus between the editor and the button bar    |
 | <kbd>Return</kbd>                          | newline (the page takes it back from the host's `input.submit` binding) |

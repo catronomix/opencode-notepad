@@ -28,7 +28,7 @@ import { createEffect, createRoot, createSignal, onCleanup } from "solid-js"
 import { execFileSync } from "node:child_process"
 
 import { indentFor, insertNewline, leadingWhitespace, pageRows, printable, selectionAfterWrap, shade, wrapSelection, wrapperFor } from "./editor.ts"
-import { FLAGS_KEY } from "./keys.ts"
+import { FLAGS_KEY, homeAppendKey } from "./keys.ts"
 import { btwRequest, formatRequest, transcriptOf } from "./llm.ts"
 import { MAX_NOTE_BYTES, NOTE_TOO_LARGE, appendNoteText, listPathMatches, noteKey, noteTooLarge, readNote, readNoteFile, resolveNotePath, writeNoteFile, type PathMatch } from "./note.ts"
 import {
@@ -233,6 +233,70 @@ export default Plugin.define({
       return tabs.find((tab) => tab.active)?.sessionID
     }
 
+    /** The chat an append lands in, and whether this call had to commit it. */
+    interface HomeTarget {
+      readonly sessionID: string
+      readonly created: boolean
+    }
+
+    /**
+     * The chat a home-screen append lands in: the one stored for this directory
+     * while the server still has it, a freshly committed one otherwise. One chat
+     * per directory keeps repeated appends in one note instead of scattering
+     * them across invisible, tab-less sessions. `undefined` means the commit
+     * failed and the user has already been told.
+     */
+    const homeAppendSession = async (directory: string): Promise<HomeTarget | undefined> => {
+      const [stored, update] = context.storage.store(homeAppendKey(directory), { initial: { sessionID: "" } })
+      const known = stored.sessionID
+      if (known) {
+        try {
+          // The record outlives the chat: only the server can say it is still
+          // there, and a deleted one is replaced rather than appended to.
+          await context.client.session.get({ sessionID: known })
+          return { sessionID: known, created: false }
+        } catch (error) {
+          console.error("opencode-notepad: the stored home-screen chat is gone", messageOf(error))
+        }
+      }
+      // No prompt, no model call: committing a session is what gives the note a
+      // stable storage key. Appends run one at a time (see `appendToNote`), so
+      // the record cannot be empty twice for the same directory.
+      let created
+      try {
+        created = await context.client.session.create({ location: { directory } })
+      } catch (error) {
+        context.ui.toast.show({ title: "Note", message: `Could not start a session: ${messageOf(error)}`, variant: "error" })
+        return undefined
+      }
+      try {
+        await update((draft) => {
+          draft.sessionID = created.id
+        })
+      } catch (error) {
+        // The chat exists but nothing points at it: remove it rather than leave
+        // an orphan the next append would duplicate.
+        void removeSession(created.id)
+        context.ui.toast.show({ title: "Note", message: `Could not start a session: ${messageOf(error)}`, variant: "error" })
+        return undefined
+      }
+      return { sessionID: created.id, created: true }
+    }
+
+    /**
+     * Forgets the stored chat and removes it again: an append that committed a
+     * chat and then wrote nothing must not leave it behind empty and tab-less.
+     */
+    const dropHomeSession = (directory: string, sessionID: string) => {
+      const [, clear] = context.storage.store(homeAppendKey(directory), { initial: { sessionID: "" } })
+      void Promise.resolve(
+        clear((draft) => {
+          draft.sessionID = ""
+        }),
+      ).catch((error) => console.error("opencode-notepad: could not forget the home-screen chat", messageOf(error)))
+      void removeSession(sessionID)
+    }
+
     /**
      * Appends `text` to the session's note, newline-separated. The same 1 MiB
      * cap as every other write applies: a refused append leaves the note as it
@@ -241,20 +305,14 @@ export default Plugin.define({
      * the text lands in a note and the screen stays where it was. Never rejects:
      * the command's promise is returned to the host.
      */
-    const appendToNote = async (text: string) => {
-      let sessionID = activeSession()
-      if (!sessionID) {
-        // No prompt, no model call: committing a session is what gives the note
-        // a stable storage key.
-        try {
-          const session = await context.client.session.create({ location: { directory: noteDirectory(undefined) } })
-          sessionID = session.id
-        } catch (error) {
-          context.ui.toast.show({ title: "Note", message: `Could not start a session: ${messageOf(error)}`, variant: "error" })
-          return
-        }
-      }
+    const appendNow = async (text: string) => {
+      const directory = noteDirectory(undefined)
+      const visible = activeSession()
+      let target: HomeTarget | undefined
       try {
+        target = visible ? { sessionID: visible, created: false } : await homeAppendSession(directory)
+        if (!target) return
+        const sessionID = target.sessionID
         // The same read the page does, so a note still under the legacy key is
         // migrated first instead of being shadowed by an empty append.
         const read = readNote(context.storage, sessionID)
@@ -264,6 +322,7 @@ export default Plugin.define({
         const [stored, update] = context.storage.store(noteKey(sessionID), { initial: { text: "" } })
         const next = appendNoteText(read.text || stored.text, text)
         if (noteTooLarge(next)) {
+          if (target.created) dropHomeSession(directory, sessionID)
           context.ui.toast.show({ title: "Note", message: `Cannot append to the note: ${NOTE_TOO_LARGE}`, variant: "error" })
           return
         }
@@ -272,9 +331,23 @@ export default Plugin.define({
         })
         context.ui.toast.show({ title: "Note", message: "Appended to the note", variant: "success" })
       } catch (error) {
+        if (target?.created) dropHomeSession(directory, target.sessionID)
         console.error("opencode-notepad: could not append to the note", messageOf(error))
         context.ui.toast.show({ title: "Note", message: `Could not append to the note: ${messageOf(error)}`, variant: "error" })
       }
+    }
+
+    /**
+     * Appends run one at a time: two in flight would both find the stored chat
+     * empty and commit two, which is the duplication the stored record exists to
+     * prevent. The queue is the cheapest way to make the reuse observable; the
+     * residual race is only another TUI instance appending at the same moment.
+     */
+    let appending: Promise<void> = Promise.resolve()
+    const appendToNote = (text: string): Promise<void> => {
+      const run = appending.then(() => appendNow(text))
+      appending = run.catch(() => {})
+      return run
     }
 
     // ---- chat-less note sessions -------------------------------------------
