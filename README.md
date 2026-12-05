@@ -1,5 +1,8 @@
 # opencode-notepad
 
+<img width="1206" height="581" alt="image" src="https://github.com/user-attachments/assets/5a64ffe3-ecda-4a86-b389-22a1a9a41d6f" />
+<img width="1333" height="729" alt="image" src="https://github.com/user-attachments/assets/3c8b6f3b-7bd8-47cd-87d8-4f6d8e1afab3" />
+
 [![npm](https://img.shields.io/npm/v/@catronomix/opencode-notepad?cacheSeconds=3600)](https://www.npmjs.com/package/@catronomix/opencode-notepad)
 [![license](https://img.shields.io/npm/l/@catronomix/opencode-notepad?cacheSeconds=3600)](LICENSE)
 [![node](https://img.shields.io/node/v/@catronomix/opencode-notepad?cacheSeconds=3600)](https://nodejs.org)
@@ -21,6 +24,8 @@ MiB: a paste that would grow past it is refused, and text that grows past it is
 kept in the editor but not written to the store, with the same status line and
 toast — closing the page discards that text, since the toast already fired while
 typing and the store keeps the last note under the cap.
+
+
 
 ## Install
 
