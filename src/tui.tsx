@@ -325,6 +325,7 @@ export default Plugin.define({
         await update((draft) => {
           draft.text = next
         })
+        if (target.created) void flagSession(sessionID)
         context.ui.toast.show({ title: "Note", message: "Appended to the note", variant: "success" })
       } catch (error) {
         if (target?.created) dropHomeSession(directory, target.sessionID)
