@@ -98,6 +98,7 @@ const messageOf = (error: unknown): string => (error instanceof Error ? error.me
 export default Plugin.define({
   id: "opencode-notepad.tui",
   async setup(context) {
+    console.error("opencode-notepad: setup (homeAppend+reuse+flag-on-append active)")
     // The page is a fresh component on every open; this is the state a route
     // reload cannot carry (renderable identity).
     let page: PageState | undefined
@@ -224,9 +225,10 @@ export default Plugin.define({
     /** The session whose note a slash command appends to: the chat on screen. */
     const activeSession = (): string | undefined => {
       const current = context.ui.router.current()
-      if (current.type === "session") return current.sessionID
-      const tabs = context.ui.tabs.enabled() ? context.ui.tabs.list() : []
-      return tabs.find((tab) => tab.active)?.sessionID
+      const enabled = context.ui.tabs.enabled()
+      const tabs = enabled ? context.ui.tabs.list() : []
+      const found = current.type === "session" ? current.sessionID : tabs.find((tab) => tab.active)?.sessionID
+      return found
     }
 
     /** The chat an append lands in, and whether this call had to commit it. */
@@ -297,8 +299,10 @@ export default Plugin.define({
      * Appends `text` to the session's note, newline-separated. The same 1 MiB
      * cap as every other write applies: a refused append leaves the note as it
      * was. On the home screen there is no chat to append to, so this commits one
-     * the way `open()` does — but it never navigates and never focuses a tab:
-     * the text lands in a note and the screen stays where it was. Never rejects:
+     * the way `open()` does — and then lands in that chat, the same destination
+     * `closePage` uses when it leaves text in a created chat (its session
+     * route, without pasting): the text lands in a note and the screen shows
+     * the chat it belongs to. Never rejects:
      * the command's promise is returned to the host.
      */
     const appendNow = async (text: string) => {
@@ -341,6 +345,12 @@ export default Plugin.define({
           if (!used) void flagSession(sessionID)
         }
         context.ui.toast.show({ title: "Note", message: "Appended to the note", variant: "success" })
+        if (target.created) {
+          // Home-screen append: end in the same state as opening the note and
+          // closing it with text — the chat the note belongs to, without
+          // pasting. The flag above makes closing its tab ask the question.
+          context.ui.router.navigate(insertRoute({ sessionID, origin: { type: "home" } }))
+        }
       } catch (error) {
         if (target?.created) dropHomeSession(directory, target.sessionID)
         console.error("opencode-notepad: could not append to the note", messageOf(error))
