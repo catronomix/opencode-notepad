@@ -196,18 +196,14 @@ export default Plugin.define({
         let created = false
         let directory = noteDirectory(sessionID)
         if (!sessionID) {
-          // A brand-new chat has no session yet. Committing one through the API
-          // (no prompt, no model call) is what gives the note a stable home. Its
-          // tab is deliberately not focused: closing goes home, never to it.
-          try {
-            const session = await context.client.session.create({ location: { directory } })
-            sessionID = session.id
-            created = true
-            directory = session.location.directory || directory
-          } catch (error) {
-            context.ui.toast.show({ title: "Note", message: `Could not start a session: ${messageOf(error)}`, variant: "error" })
-            return
-          }
+          // Home screen: reuse the home-append chat the way `appendToNote`
+          // does, so an append followed by an open lands on the same note
+          // instead of stranding the text in an invisible session.
+          const target = await homeAppendSession(directory)
+          if (!target) return
+          sessionID = target.sessionID
+          created = target.created
+          directory = noteDirectory(sessionID)
         }
         page = { sessionID, created, origin, directory }
         context.ui.router.navigate({ type: "plugin", name: PAGE, data: { sessionID, created, directory } })
