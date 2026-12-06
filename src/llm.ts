@@ -39,12 +39,19 @@ export function transcriptOf(messages: readonly ChatMessageLike[], limit = 12_00
   return `…\n${joined.slice(joined.length - limit)}`
 }
 
+/**
+ * The /format prompt: bare instructions plus the note, nothing else. The chat
+ * transcript is never part of it — formatting is a self-contained copy-edit,
+ * so the request stays small and the model has no conversation to consider.
+ * The instructions deliberately ask for a light edit (spelling, grammar,
+ * punctuation) instead of a rewrite: rewriting produces a longer answer and
+ * takes far longer than the note itself.
+ */
 export function formatRequest(note: string): string {
   return [
-    "Rewrite the note below so it is clearer and better organised.",
-    "Keep the author's meaning, language and formatting conventions (Markdown stays Markdown).",
-    "Fix spelling, grammar and structure. Do not add commentary, headings you were not asked for, or a preamble.",
-    "Return only the rewritten note.",
+    "Fix the spelling, grammar and punctuation in the note below.",
+    "Keep its meaning, language, wording, line breaks and Markdown formatting.",
+    "Return only the corrected note, with no preamble or commentary.",
     "",
     "--- NOTE ---",
     note,
@@ -68,4 +75,41 @@ export function btwRequest(question: string, conversation: string): string {
     "Return only the answer.",
   )
   return parts.join("\n")
+}
+
+/**
+ * Model variants that mean "think at the lowest level", best first. Format and
+ * /btw are summary work, so they ask for the lowest effort rather than the
+ * user's selected (often deeper) effort. `none` is deliberately excluded:
+ * disabling thinking entirely is never what these buttons want.
+ */
+const LOW_EFFORT_VARIANTS = ["low", "minimal"] as const
+
+/**
+ * The cheapest thinking variant a model offers, or undefined when it has none
+ * (or only deeper ones). IDs keep their original spelling; matching is
+ * case-insensitive because providers are not consistent about it.
+ */
+export function lowestThinkingVariant(
+  variants: readonly (string | { readonly id?: string })[],
+): string | undefined {
+  const ids = variants
+    .map((variant) => (typeof variant === "string" ? variant : variant.id))
+    .filter((id): id is string => typeof id === "string" && id.length > 0)
+  for (const wanted of LOW_EFFORT_VARIANTS) {
+    const found = ids.find((id) => id.toLowerCase() === wanted)
+    if (found) return found
+  }
+  return undefined
+}
+
+/**
+ * Whether a failed generation looks like the model registry was not ready yet.
+ * The stateless endpoint can reject the first call after a restart with an
+ * unavailable/unknown model and accept the next one, so this is what decides
+ * whether one automatic retry is worth it.
+ */
+export function isModelUnavailable(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error)
+  return /unavailable|not available|unknown model|no such model|model[^.\n]*not found/i.test(message)
 }

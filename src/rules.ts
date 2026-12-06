@@ -271,3 +271,99 @@ export function loadPlan(cwd: string, query: string): LoadPlan {
   if (first?.directory) return { kind: "browse", query: first.label }
   return { kind: "open", path: first?.path ?? resolveNotePath(cwd, normalized) }
 }
+
+// ---- settings: which model formats the note ------------------------------
+
+/** A model, as the settings store and the generation call name it. */
+export interface FormatModel {
+  readonly providerID: string
+  readonly modelID: string
+}
+
+/** The settings record: a formatting model, or the chat's own when unset. */
+export interface NoteConfig {
+  readonly formatModel?: FormatModel
+}
+
+/**
+ * The select value meaning "use the model the prompt has selected". It cannot
+ * collide with a model value, which is always `providerID/modelID`.
+ */
+export const CHAT_MODEL_VALUE = ""
+
+/** The stable select/store value of one model. */
+export function formatModelKey(model: FormatModel): string {
+  return `${model.providerID}/${model.modelID}`
+}
+
+/** Just enough of the host's model record to build the picker. */
+export interface ModelInfoLike {
+  readonly providerID: string
+  readonly modelID?: string
+  readonly id?: string
+  readonly name?: string
+  readonly type?: string
+  readonly enabled?: boolean
+}
+
+/** One row of the model picker. */
+export interface ModelChoice {
+  readonly value: string
+  readonly title: string
+  readonly description: string
+  readonly providerID: string
+  readonly modelID: string
+}
+
+/**
+ * The enabled chat models, one row each and sorted by name. A model record's
+ * `type` may be empty (chat) or a non-chat kind (image, video, decision); only
+ * chat models can format a note. Duplicate provider/model pairs collapse to the
+ * first record seen.
+ */
+export function chatModelChoices(models: readonly ModelInfoLike[]): ModelChoice[] {
+  const seen = new Set<string>()
+  const choices: ModelChoice[] = []
+  for (const model of models) {
+    if (model.enabled === false) continue
+    if ((model.type ?? "chat") !== "chat") continue
+    const modelID = model.modelID ?? model.id
+    if (!modelID || !model.providerID) continue
+    const value = formatModelKey({ providerID: model.providerID, modelID })
+    if (seen.has(value)) continue
+    seen.add(value)
+    choices.push({
+      value,
+      title: model.name?.trim() || modelID,
+      description: value,
+      providerID: model.providerID,
+      modelID,
+    })
+  }
+  return choices.sort((left, right) => left.title.localeCompare(right.title) || left.description.localeCompare(right.description))
+}
+
+/**
+ * Filters picker rows by a free-text query: every whitespace-separated token
+ * must appear in the title or the `provider/model` description. An empty query
+ * keeps everything, so the list and its search field behave as one.
+ */
+export function filterChoices<Choice extends { readonly title: string; readonly description?: string }>(
+  choices: readonly Choice[],
+  query: string,
+): Choice[] {
+  const tokens = query.trim().toLowerCase().split(/\s+/).filter(Boolean)
+  if (tokens.length === 0) return [...choices]
+  return choices.filter((choice) => {
+    const haystack = `${choice.title} ${choice.description ?? ""}`.toLowerCase()
+    return tokens.every((token) => haystack.includes(token))
+  })
+}
+
+/** The model a settings record formats with, or undefined for the chat's own. */
+export function configuredFormatModel(config: NoteConfig | undefined): FormatModel | undefined {
+  const model = config?.formatModel
+  if (!model || typeof model.providerID !== "string" || typeof model.modelID !== "string") return undefined
+  if (!model.providerID || !model.modelID) return undefined
+  return { providerID: model.providerID, modelID: model.modelID }
+}

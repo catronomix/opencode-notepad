@@ -8,9 +8,11 @@
  */
 import assert from "node:assert/strict"
 
+import { indentFor, insertNewline, leadingWhitespace } from "../src/editor.ts"
 import { FLAGS_KEY, legacyNoteKey, noteKey } from "../src/keys.ts"
+import { isModelUnavailable, lowestThinkingVariant, formatRequest } from "../src/llm.ts"
 import { MAX_NOTE_BYTES, appendNoteText, noteTooLarge, readNote } from "../src/note.ts"
-import { pickMatch, pickMatchAt, slashNoteInput } from "../src/rules.ts"
+import { pickMatch, pickMatchAt, slashNoteInput, CHAT_MODEL_VALUE, chatModelChoices, configuredFormatModel, filterChoices, formatModelKey } from "../src/rules.ts"
 
 // #5 A click fills the field exactly as Tab settles it: the row's label is the
 // input text, the caret sits after it, and nothing is submitted (this function
@@ -77,5 +79,80 @@ assert.equal(appendNoteText(read.text, "more"), "old text\nmore")
 const again = readNote(storage, sessionID)
 assert.equal(again.text, "old text")
 assert.equal(again.migration, undefined)
+
+// Enter keeps the current line's leading indentation: any run of spaces/tabs
+// at the line start is copied onto the new line (and Ctrl+Return adds one more
+// level). A fake newline target records exactly what the editor inserts.
+function fakeNewline() {
+  const state = { lines: [""], inserts: [] }
+  return {
+    state,
+    newLine() {
+      state.lines.push("")
+      return true
+    },
+    insertText(text) {
+      state.inserts.push(text)
+      state.lines[state.lines.length - 1] += text
+    },
+  }
+}
+assert.equal(leadingWhitespace("    indented"), "    ")
+assert.equal(leadingWhitespace("\t\tnested"), "\t\t")
+assert.equal(leadingWhitespace("no indent"), "")
+assert.equal(leadingWhitespace(""), "")
+const target = fakeNewline()
+insertNewline(target, leadingWhitespace("    indented") + indentFor(2))
+assert.deepEqual(target.state.lines, ["", "      "])
+// No indent stays at column zero.
+const flat = fakeNewline()
+insertNewline(flat, leadingWhitespace("flat"))
+assert.deepEqual(flat.state.lines, ["", ""])
+
+// Format and /btw ask for the lowest thinking level the model offers, from
+// either variant shape (`{ id }` records or plain IDs) regardless of casing.
+// `low` wins over `minimal`; `none` (thinking off) is never chosen.
+assert.equal(lowestThinkingVariant([{ id: "high" }, { id: "low" }, { id: "max" }]), "low")
+assert.equal(lowestThinkingVariant(["minimal", "medium", "high"]), "minimal")
+assert.equal(lowestThinkingVariant(["none", "high"]), undefined)
+assert.equal(lowestThinkingVariant(["LOW", "HIGH"]), "LOW")
+assert.equal(lowestThinkingVariant(["high"]), undefined)
+assert.equal(lowestThinkingVariant([]), undefined)
+// The first-call-after-restart failure is retried once; other errors are not.
+assert.equal(isModelUnavailable(new Error("model unavailable")), true)
+assert.equal(isModelUnavailable(new Error("Unknown model provider/model")), true)
+assert.equal(isModelUnavailable(new Error("rate limit exceeded")), false)
+assert.equal(isModelUnavailable(undefined), false)
+
+// The format request is bare: instructions plus the note, never the chat.
+const formatted = formatRequest("TODO: fix teh bug")
+assert.ok(formatted.includes("--- NOTE ---\nTODO: fix teh bug\n--- END NOTE ---"))
+assert.ok(!formatted.includes("CONVERSATION"))
+assert.ok(!formatted.includes("User:"))
+assert.ok(formatted.length < 400, "format instructions must stay short")
+
+// Settings: the formatting model picker lists enabled chat models only, one
+// row per provider/model, sorted by name, and searches by every token.
+const models = [
+  { providerID: "opencode-go", modelID: "zeta", name: "Zeta", type: "chat", enabled: true },
+  { providerID: "opencode-go", modelID: "alpha", name: "Alpha", enabled: true },
+  { providerID: "openrouter", modelID: "alpha", name: "Alpha", enabled: true },
+  { providerID: "openrouter", modelID: "img", name: "Image", type: "image", enabled: true },
+  { providerID: "openrouter", modelID: "off", name: "Off", enabled: false },
+]
+const choices = chatModelChoices(models)
+assert.deepEqual(
+  choices.map((choice) => choice.value),
+  ["opencode-go/alpha", "openrouter/alpha", "opencode-go/zeta"],
+)
+assert.equal(choices[0].description, "opencode-go/alpha")
+assert.equal(filterChoices(choices, "alpha").length, 2)
+assert.deepEqual(filterChoices(choices, "openrouter alpha").map((choice) => choice.value), ["openrouter/alpha"])
+assert.equal(filterChoices(choices, "").length, 3)
+assert.equal(CHAT_MODEL_VALUE, "")
+assert.equal(formatModelKey({ providerID: "p", modelID: "m" }), "p/m")
+assert.deepEqual(configuredFormatModel({ formatModel: { providerID: "p", modelID: "m" } }), { providerID: "p", modelID: "m" })
+assert.equal(configuredFormatModel({}), undefined)
+assert.equal(configuredFormatModel({ formatModel: { providerID: "", modelID: "m" } }), undefined)
 
 console.log("regression ok")

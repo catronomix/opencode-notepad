@@ -67,12 +67,25 @@ TUI to pick it up.
 | -------- | ------- | ------------------------------------------------------------------ |
 | `indent` | `2`     | One indentation level, added by <kbd>Ctrl</kbd>+<kbd>Return</kbd> on top of the current line's own indentation. A number of spaces or a literal string such as `"\t"`. |
 
+### Note settings
+
+<kbd>/noteconfig</kbd> (or the palette's **Note settings**) opens a small menu.
+The only setting today is **Formatting model**: a searchable list of the
+available chat models. The default, **Chat model (default)**, is whatever model
+the prompt has selected.
+
+The choice is durable and applies to every chat. `Format` and `Btw` always ask
+the model for its lowest thinking variant (`low`, then `minimal`) — never
+`none` and never the deep effort selected for chatting. When a formatting model
+is picked, its own variant list is used, not the chat model's.
+
 ## Keys
 
 | key                                       | action                                              |
 | ----------------------------------------- | --------------------------------------------------- |
 | <kbd>/note</kbd>, palette “Note”           | open the scratchpad for the current chat            |
 | <kbd>/note</kbd> <kbd>text</kbd>           | append `text` to the chat's note; on a screen with no chat, commit a fresh chat, append there and land in it, without sending it |
+| <kbd>/noteconfig</kbd>, palette “Note settings” | choose the model used by `Format` (searchable list of chat models) |
 | <kbd>Esc</kbd>                             | close the filename dialog, else the scratchpad in one press; cancels a running call |
 | <kbd>Tab</kbd>                             | move focus between the editor and the button bar    |
 | <kbd>Return</kbd>                          | newline (the page takes it back from the host's `input.submit` binding) |
@@ -100,8 +113,14 @@ The bracketed letter is the shortcut — pressing it presses the button.
 | `[c]lear`  | empty the note                                                             |
 | `[s]ave`   | prompt for a file name (default `NOTE.md`) and write it in the chat's working directory |
 | `[l]oad`   | `@./`-style path completion; <kbd>Return</kbd> opens the first match       |
-| `[f]ormat` | rewrite the note with the current model                                    |
+| `[f]ormat` | copy-edit the note with the formatting model             |
 | `[b]tw`    | answer the note as a side question, with the chat as context, and append   |
+
+`Format` uses the model picked in **Note settings** (<kbd>/noteconfig</kbd>), or
+the chat's selected model when none is picked. Both `Format` and `Btw` ask for
+the lowest thinking variant the model offers (typically `low`). The `Format`
+prompt is just instructions plus the note text: the chat transcript is never
+included.
 
 `Format` and `Btw` use the stateless generation endpoint: the request never
 belongs to a session, so the answer never appears as an assistant turn and no

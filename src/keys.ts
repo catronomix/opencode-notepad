@@ -65,6 +65,12 @@ export function noteKey(sessionID: string): string {
  */
 export const FLAGS_KEY = `${NOTE_KEY_PREFIX}-flags.pending`
 
+/**
+ * Durable settings. A separate prefix from notes (which always continue with a
+ * hex session segment) and from the flags, so none can collide.
+ */
+export const CONFIG_KEY = `${NOTE_KEY_PREFIX}-config.settings`
+
 /** The pre-encoding key for a session, read only when migrating an old note. */
 export function legacyNoteKey(sessionID: string): string {
   return `${NOTE_KEY_PREFIX}.${storageSegment(sessionID)}`

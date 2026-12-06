@@ -28,21 +28,26 @@ import { createEffect, createRoot, createSignal, onCleanup } from "solid-js"
 import { execFileSync } from "node:child_process"
 
 import { indentFor, insertNewline, leadingWhitespace, pageRows, printable, selectionAfterWrap, shade, wrapSelection, wrapperFor } from "./editor.ts"
-import { FLAGS_KEY } from "./keys.ts"
-import { btwRequest, formatRequest, transcriptOf } from "./llm.ts"
+import { CONFIG_KEY, FLAGS_KEY } from "./keys.ts"
+import { btwRequest, formatRequest, isModelUnavailable, lowestThinkingVariant, transcriptOf } from "./llm.ts"
 import { MAX_NOTE_BYTES, NOTE_TOO_LARGE, appendNoteText, listPathMatches, noteKey, noteTooLarge, readNote, readNoteFile, resolveNotePath, writeNoteFile, type PathMatch } from "./note.ts"
 import {
+  CHAT_MODEL_VALUE,
   DIALOG_HEIGHT,
   DIALOG_MATCH_ROWS,
   NEWLINE_BIND,
   applyCompletion,
+  chatModelChoices,
   completionQuery,
+  configuredFormatModel,
   dialogKey,
   dialogMatches,
   dialogSpec,
   emptyDialog,
   escapeTarget,
+  filterChoices,
   flagFor,
+  formatModelKey,
   insertRoute,
   loadPlan,
   panelWidth,
@@ -53,6 +58,7 @@ import {
   withoutFlag,
   type ChatlessFlag,
   type DialogState,
+  type FormatModel,
 } from "./rules.ts"
 
 const PAGE = "opencode-notepad"
@@ -713,6 +719,96 @@ export default Plugin.define({
       return dispose
     })
 
+    // ---- settings ----------------------------------------------------------
+    //
+    // The only setting so far is which model Format (and /btw) call. Unset
+    // means the model the prompt has selected, which is what the buttons used
+    // before settings existed.
+
+    const [config, updateConfig] = context.storage.store(CONFIG_KEY, {
+      initial: { formatModel: undefined as FormatModel | undefined },
+    })
+
+    /** Model records for the picker, fetched once if the data layer is empty. */
+    const loadModels = async () => {
+      let models = context.data.location.model.list() ?? []
+      if (models.length === 0) {
+        try {
+          await context.data.location.model.sync()
+        } catch (error) {
+          console.error("opencode-notepad: could not load the model list", messageOf(error))
+        }
+        models = context.data.location.model.list() ?? []
+      }
+      return models
+    }
+
+    /** The model picker: every enabled chat model, with a search field. */
+    const chooseFormatModel = async () => {
+      const choices = chatModelChoices(await loadModels())
+      if (choices.length === 0) {
+        context.ui.toast.show({ title: "Note", message: "No chat models are available to format with", variant: "error" })
+        return
+      }
+      const options = [
+        {
+          title: "Chat model (default)",
+          description: "Use the model selected in the prompt",
+          value: CHAT_MODEL_VALUE,
+        },
+        ...choices.map((choice) => ({
+          title: choice.title,
+          description: choice.description,
+          value: choice.value,
+        })),
+      ]
+      const selected = configuredFormatModel(config)
+      const picked = await context.ui.dialog.select<string>({
+        title: "Formatting model",
+        placeholder: "Search models…",
+        options,
+        current: selected ? formatModelKey(selected) : CHAT_MODEL_VALUE,
+        // The host searches only when this is provided; the default row stays
+        // first so "back to the chat's model" is always reachable.
+        search: (query, listed) => {
+          const head = listed.filter((option) => option.value === CHAT_MODEL_VALUE)
+          const models = listed.filter((option) => option.value !== CHAT_MODEL_VALUE)
+          return [...head, ...filterChoices(models, query)]
+        },
+      })
+      if (picked === undefined) return
+      const chosen = choices.find((choice) => choice.value === picked)
+      await updateConfig((draft) => {
+        draft.formatModel = chosen ? { providerID: chosen.providerID, modelID: chosen.modelID } : undefined
+      })
+      context.ui.toast.show({
+        title: "Note",
+        message: chosen ? `Format uses ${chosen.title}` : "Format uses the chat's model",
+        variant: "success",
+      })
+    }
+
+    /** The settings menu. Never rejects: the command's promise goes to the host. */
+    const openConfig = async () => {
+      try {
+        const selected = configuredFormatModel(config)
+        const picked = await context.ui.dialog.select<string>({
+          title: "Note settings",
+          options: [
+            {
+              title: "Formatting model",
+              description: selected ? formatModelKey(selected) : "Chat model (default)",
+              value: "formatting-model",
+            },
+          ],
+        })
+        if (picked === "formatting-model") await chooseFormatModel()
+      } catch (error) {
+        console.error("opencode-notepad: could not open the settings", messageOf(error))
+        context.ui.toast.show({ title: "Note", message: `Could not open the settings: ${messageOf(error)}`, variant: "error" })
+      }
+    }
+
     context.keymap.layer(() => ({
       mode: "global",
       priority: 10,
@@ -731,6 +827,16 @@ export default Plugin.define({
             const plan = slashNoteInput(input)
             return plan.kind === "append" ? appendToNote(plan.text) : open()
           },
+        },
+        {
+          id: "opencode-notepad.config",
+          title: "Note settings",
+          description: "Choose the model that formats the note",
+          group: "Note",
+          bind: false,
+          palette: true,
+          slash: { name: "noteconfig" },
+          run: () => openConfig(),
         },
       ],
     }))
@@ -820,6 +926,11 @@ function Note(props: NoteProps) {
   onCleanup(() => context.renderer.off("resize", onResize))
 
   const [stored, update] = context.storage.store(noteKey(props.sessionID), { initial: { text: "" } })
+  // Same durable settings record the config command writes; read here so a
+  // change applies to the next Format without reopening the note.
+  const [config] = context.storage.store(CONFIG_KEY, {
+    initial: { formatModel: undefined as FormatModel | undefined },
+  })
   const indent = indentFor(context.options.indent)
 
   const [_mode, _setMode] = createSignal<"editor" | "buttons">("editor")
@@ -1007,6 +1118,10 @@ function Note(props: NoteProps) {
     if (disposed) return
     latest = value
     area?.setText(value)
+    // New or rewritten contents are read from the end, where the next thing
+    // the user types belongs: opening a note and landing on a format/btw
+    // response both leave the caret after the last character.
+    area?.gotoBufferEnd()
     if (noteTooLarge(value)) {
       if (!overLimitNotified) {
         overLimitNotified = true
@@ -1402,7 +1517,7 @@ function Note(props: NoteProps) {
     else commitLoad(dialogQuery())
   }
 
-  /** Enter in the note: a new line, plus indentation when Ctrl was held. */
+  /** Enter in the note: a new line that keeps the current line's indentation. */
   /** The whitespace the cursor's line starts with, read before the line splits. */
   function lineIndent(): string {
     if (!area) return ""
@@ -1411,24 +1526,98 @@ function Note(props: NoteProps) {
     return leadingWhitespace(line)
   }
 
-  function addNewline(indentAfter: boolean) {
+  function addNewline(addLevel: boolean) {
     if (!area) return
-    // Ctrl+Return continues the current line's indentation and adds one level,
-    // so Enter inside an indented block nests instead of returning to column 0.
-    insertNewline(area, indentAfter ? lineIndent() + indent : "")
+    // Enter carries the current line's indentation onto the new line, so an
+    // indented block stays indented instead of jumping back to column 0.
+    // Ctrl+Return adds one more level on top of it, so nested blocks nest.
+    insertNewline(area, lineIndent() + (addLevel ? indent : ""))
     persist()
   }
 
-  const modelRef = () => {
+  /**
+   * The model and thinking level a note model call uses. An explicit model
+   * (the configured Format model) wins; otherwise the prompt's selection is
+   * used, and when that selection is missing (for a moment right after a
+   * restart) the location default is asked for instead. Format and /btw always
+   * ask for the cheapest thinking variant the model offers, never the deep
+   * effort the user may have selected for chatting.
+   */
+  const modelRef = async (override?: FormatModel) => {
+    let current: { providerID: string; modelID: string; variant?: string } | undefined
+    if (override) {
+      current = { providerID: override.providerID, modelID: override.modelID }
+    } else {
+      try {
+        current = context.ui.model.current()
+      } catch (error) {
+        console.error("opencode-notepad: could not read the current model", messageOf(error))
+      }
+      if (!current) {
+        try {
+          const fallback = (await context.client.model.default({ location: { directory } })).data
+          if (fallback) current = { providerID: fallback.providerID, modelID: fallback.modelID }
+        } catch (error) {
+          console.error("opencode-notepad: could not read the default model", messageOf(error))
+        }
+      }
+    }
+    if (!current) return undefined
+    let variant = override ? undefined : context.ui.model.current()?.variant
     try {
-      const current = context.ui.model.current()
-      if (!current) return undefined
-      return current.variant
-        ? { id: current.modelID, providerID: current.providerID, variant: current.variant }
-        : { id: current.modelID, providerID: current.providerID }
+      if (!override) {
+        let listed = context.ui.model.variant.list()
+        if (!listed.length) {
+          // The model data may still be loading after a restart: ask for it
+          // once so the cheap variant can be chosen instead of the default.
+          await context.data.location.model.sync()
+          listed = context.ui.model.variant.list()
+        }
+        const picked = lowestThinkingVariant(listed)
+        if (picked) variant = picked
+      }
+      if (!variant) {
+        // The UI list only knows the prompt's model; the model record also
+        // knows the variants of a configured model (and is the second opinion
+        // when the UI list is still empty).
+        let models = context.data.location.model.list() ?? []
+        if (models.length === 0) {
+          await context.data.location.model.sync()
+          models = context.data.location.model.list() ?? []
+        }
+        const info = models.find(
+          (model) => model.providerID === current.providerID && (model.modelID ?? model.id) === current.modelID,
+        )
+        const fromInfo = info ? lowestThinkingVariant(info.variants ?? []) : undefined
+        if (fromInfo) variant = fromInfo
+      }
     } catch (error) {
-      console.error("opencode-notepad: could not read the current model", messageOf(error))
-      return undefined
+      console.error("opencode-notepad: could not read the model variants", messageOf(error))
+    }
+    return variant
+      ? { id: current.modelID, providerID: current.providerID, variant }
+      : { id: current.modelID, providerID: current.providerID }
+  }
+
+  /** One short pause, enough for the model registry to finish coming up. */
+  const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
+
+  /**
+   * `experimental.generate.text` with one automatic retry when the failure
+   * looks like the model registry was still loading (the first call after a
+   * restart). Any other failure is reported as-is, and an aborted call never
+   * retries.
+   */
+  const generateText = async (prompt: string, signal: AbortSignal, override?: FormatModel) => {
+    const model = await modelRef(override)
+    try {
+      return await context.client.experimental.generate.text({ prompt, model }, { signal })
+    } catch (error) {
+      if (signal.aborted || !isModelUnavailable(error)) throw error
+      console.error("opencode-notepad: model was not ready, retrying once", messageOf(error))
+      await pause(700)
+      if (signal.aborted) throw error
+      return await context.client.experimental.generate.text({ prompt, model }, { signal })
     }
   }
 
@@ -1488,7 +1677,7 @@ function Note(props: NoteProps) {
       return
     }
     return withModel("format", "Formatting…", async (signal) => {
-      const result = await context.client.experimental.generate.text({ prompt: formatRequest(source), model: modelRef() }, { signal })
+      const result = await generateText(formatRequest(source), signal, configuredFormatModel(config))
       return result.text.trim()
     })
   }
@@ -1506,10 +1695,7 @@ function Note(props: NoteProps) {
       } catch (error) {
         console.error("opencode-notepad: could not read the chat context for /btw", messageOf(error))
       }
-      const result = await context.client.experimental.generate.text(
-        { prompt: btwRequest(question, conversation), model: modelRef() },
-        { signal },
-      )
+      const result = await generateText(btwRequest(question, conversation), signal)
       return `${question.replace(/\n+$/, "")}\n\n---\n\n${result.text.trim()}`
     })
   }
@@ -1616,11 +1802,12 @@ function Note(props: NoteProps) {
     }
     if (key.name === "return" || key.name === "kpenter" || key.name === "enter" || key.name === "linefeed") {
       key.preventDefault()
-      // A new line, plus the configured indent when Ctrl was held. Both this
-      // path and the keymap command go through `guardedNewline`, because the
-      // host delivers one physical Enter to both. `linefeed` counts as the
-      // Ctrl variant: a terminal without the kitty protocol reports Ctrl+Enter
-      // as LF, which is the only difference it can express.
+      // A new line that keeps the current indentation; with Ctrl held, one
+      // more indent level on top. Both this path and the keymap command go
+      // through `guardedNewline`, because the host delivers one physical Enter
+      // to both. `linefeed` counts as the Ctrl variant: a terminal without the
+      // kitty protocol reports Ctrl+Enter as LF, which is the only difference
+      // it can express.
       if (guardedNewline()) addNewline(key.ctrl === true || key.name === "linefeed")
       return
     }
@@ -1970,6 +2157,8 @@ function Note(props: NoteProps) {
             area = node
             queueMicrotask(() => {
               node.focus()
+              // A note opens at its end: the last line is where writing resumes.
+              node.gotoBufferEnd()
               sync()
             })
           }}

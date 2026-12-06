@@ -65,9 +65,10 @@ export interface NewlineTarget {
 }
 
 /**
- * Enter's whole effect: a new line, plus the configured indentation when the
- * caller asked for it (Ctrl+Return). Shared by the textarea's own submit hook
- * and the keymap command, so both routes through the host agree.
+ * Enter's whole effect: a new line, plus indentation (the carrying of the
+ * current line's leading whitespace, and one more level for Ctrl+Return).
+ * Shared by the textarea's own submit hook and the keymap command, so both
+ * routes through the host agree.
  */
 export function insertNewline(target: NewlineTarget, indent = ""): void {
   target.newLine()
@@ -90,9 +91,9 @@ export function indentFor(option: unknown): string {
 }
 
 /**
- * The whitespace a line starts with. Ctrl+Return copies it onto the new line,
- * so pressing Enter inside an indented block nests instead of jumping back to
- * column zero.
+ * The whitespace a line starts with. Enter copies it onto the new line, so
+ * pressing Enter inside an indented block nests instead of jumping back to
+ * column zero; Ctrl+Return adds one more level on top.
  */
 export function leadingWhitespace(line: string): string {
   const match = /^[ \t]*/.exec(line)
