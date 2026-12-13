@@ -3,7 +3,7 @@
   "version": "0.3.1",
   "description": "Per-chat scratchpad overlay for opencode: insert, save, load, format and /btw without touching the chat transcript",
   "license": "MIT",
-  "author": "catronomix",
+  "author": "Innocent Coppieters",
   "type": "module",
   "repository": {
     "type": "git",
@@ -23,6 +23,8 @@
     "scratchpad",
     "note"
   ],
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
