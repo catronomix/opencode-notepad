@@ -22,8 +22,8 @@ costing no tokens.
 
 ## Install
 
-The package has a server part (`.` → `src/index.ts`) and a TUI part
-(`./tui` → `src/tui.tsx`), so a single entry loads both.
+The package has a server part (`.` → `dist/index.js`) and a TUI part
+(`./tui` → `dist/tui.js`), so a single entry loads both.
 
 ```sh
 opencode plugin add @catronomix/opencode-notepad
@@ -50,12 +50,13 @@ Point the entry at the directory and pass options there:
 }
 ```
 
-For a source-only install (OpenCode resolves `@opencode/plugin`, `@opentui/*`
-and `solid-js` from its own runtime), copy the flat sources into
+For a local install (OpenCode resolves `@opencode/plugin`, `@opentui/*` and
+`solid-js` from its own runtime), build the two entries and copy them into
 `~/.config/opencode/plugins/opencode-notepad/`:
 
 ```sh
-cp src/*.ts src/*.tsx ~/.config/opencode/plugins/opencode-notepad/
+npm install && npm run build
+cp dist/*.js ~/.config/opencode/plugins/opencode-notepad/
 ```
 
 OpenCode discovers that directory by file name (`index` and `tui`). Restart the
@@ -217,7 +218,14 @@ context by itself; the transmissions above are the requests themselves.
 ```sh
 npm install
 npm run typecheck
+npm test
+npm run build      # tsup: src/index.ts + src/tui.tsx -> dist/ (gitignored)
+npm run release-check   # build, pack and install the tarball as a consumer does
 ```
+
+`src/tui.tsx` is compiled with the same Solid transform OpenCode applies when it
+loads a `.tsx` plugin (`babel-preset-solid`, universal mode, `@opentui/solid`),
+so the built `dist/tui.js` is the JS the host used to produce at load time.
 
 ## License
 

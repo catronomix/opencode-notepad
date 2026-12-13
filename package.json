@@ -1,6 +1,6 @@
 {
   "name": "@catronomix/opencode-notepad",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Per-chat scratchpad overlay for opencode: insert, save, load, format and /btw without touching the chat transcript",
   "license": "MIT",
   "author": "catronomix",
@@ -24,19 +24,26 @@
     "note"
   ],
   "exports": {
-    ".": "./src/index.ts",
-    "./tui": "./src/tui.tsx"
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./tui": {
+      "types": "./dist/tui.d.ts",
+      "import": "./dist/tui.js"
+    }
   },
   "files": [
-    "src",
+    "dist",
     "README.md",
     "LICENSE"
   ],
   "scripts": {
+    "build": "tsup",
     "test": "node scripts/regression.mjs",
     "typecheck": "tsc --noEmit",
     "release-check": "node scripts/release-check.mjs",
-    "prepack": "node scripts/release-check.mjs"
+    "prepack": "npm run build && node scripts/release-check.mjs"
   },
   "peerDependencies": {
     "@opencode/plugin": ">=2.3.2",
@@ -67,7 +74,9 @@
     "@opentui/core": "^0.9.7",
     "@opentui/solid": "^0.9.7",
     "@types/node": "^26.6.6",
+    "esbuild-plugin-solid": "^0.6.0",
     "solid-js": "^1.9.20",
+    "tsup": "^9.0.0",
     "typescript": "^5.9.3"
   }
 }

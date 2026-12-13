@@ -4,7 +4,7 @@
  * appends to the session's note within the cap (#6), and a note still under the
  * legacy key is migrated before anything writes over it.
  *
- * Not shipped: `files` in package.json lists src only. Run with `npm test`.
+ * Not shipped: `files` in package.json allowlists `dist` only. Run with `npm test`.
  */
 import assert from "node:assert/strict"
 

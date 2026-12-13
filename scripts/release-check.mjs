@@ -121,6 +121,15 @@ section("tarball")
 let packDir
 let tarball
 {
+  // `dist/` is a build artifact (gitignored), so pack from a fresh build, not
+  // from whatever happened to be on disk.
+  try {
+    run("npm run build")
+    ok("build is fresh")
+  } catch (error) {
+    fail(`build failed: ${firstLine(`${error.stdout ?? ""}\n${error.stderr ?? ""}`, /error/i)}`)
+  }
+
   packDir = mkdtempSync(join(tmpdir(), "release-check-pack-"))
   const packed = JSON.parse(
     run(`npm pack --json --ignore-scripts --dry-run=false --pack-destination "${packDir}"`),
@@ -176,6 +185,25 @@ let tarball
       warn(`${path} uses JSX with no JSX pragma; the host supplies the runtime, local tsc cannot prove it`)
     }
   }
+
+  // Compiled build, source not shipped (PUBLISH-GUIDE §5).
+  const targets = exportTargets(pkg)
+  const outside = targets.filter((target) => !target.startsWith("dist/"))
+  if (outside.length) fail(`exports point outside dist/: ${outside.join(", ")}`)
+  if (!(pkg.files ?? []).includes("dist")) fail('files does not allowlist "dist"; publish the build output, not src')
+  const alwaysShipped = new Set(["package.json", "README.md", "LICENSE", "LICENCE", "LICENSE.md", "CHANGELOG.md"])
+  const stray = files.filter((path) => !path.startsWith("dist/") && !alwaysShipped.has(path))
+  if (stray.length) fail(`files outside the dist allowlist shipped: ${stray.join(", ")}`)
+  const sources = files.filter((path) => /\.(tsx?|mts|cts)$/.test(path) && !path.endsWith(".d.ts"))
+  if (sources.length) fail(`raw sources shipped instead of compiled output: ${sources.join(", ")}`)
+
+  // OpenTUI renders through Solid's universal mode. A TUI part compiled with the
+  // DOM transform imports "solid-js/web" and cannot run on the host's renderer.
+  const domSolid = files.filter(
+    (path) => path.endsWith(".js") && /from\s+"solid-js\/web"/.test(readTarballFile(tarball, path) ?? ""),
+  )
+  if (domSolid.length) fail(`${domSolid.join(", ")} imports solid-js/web; build the TUI part with generate: "universal"`)
+  if (!failures.length) ok("ships compiled dist only: no raw sources, no DOM Solid runtime")
 }
 
 // ---------------------------------------------------------------------------
@@ -219,12 +247,16 @@ if (process.env.RELEASE_CHECK_IMPORT) {
     else {
       const installed = join(dir, "node_modules", pkg.name)
       for (const target of exportTargets(pkg)) {
-        if (!/\.[cm]?[jt]s$/.test(target)) continue
+        // Declarations describe the entrypoint; only JS can be imported.
+        if (!/\.[cm]?[jt]s$/.test(target) || target.endsWith(".d.ts")) continue
         try {
-          run(`node --input-type=module -e "await import(${JSON.stringify(pathToFileURL(join(installed, target)))})"`, { cwd: dir })
+          // Single quotes inside the -e argument: cmd.exe strips nested
+          // double quotes, which used to turn the specifier into a syntax error.
+          run(`node --input-type=module -e "await import('${pathToFileURL(join(installed, target)).href}')"`, { cwd: dir })
           ok(`imports ${target}`)
         } catch (error) {
-          fail(`importing ${target} threw: ${String(error.stderr ?? error.message).split("\n").slice(0, 3).join(" ")}`)
+          const detail = String(error.stderr ?? error.message).split("\n").map((line) => line.trim()).filter((line) => line && !/^at /.test(line))
+          fail(`importing ${target} threw: ${detail.slice(0, 4).join(" | ")}`)
         }
       }
     }

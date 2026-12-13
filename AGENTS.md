@@ -26,9 +26,13 @@ An OpenCode plugin (`opencode-notepad`) with two parts:
   session.
 - `Format` and `Btw` must keep using `client.experimental.generate.text`; the
   calls are stateless on purpose.
-- OpenCode loads `tui.tsx` with a plain JSX transform: JSX props are evaluated
-  once and never re-render. Anything that changes at runtime is written onto the
-  renderable from `sync()` — do not reintroduce signal reads in JSX.
+- The host compiles `tui.tsx` with `babel-preset-solid` in universal mode
+  (`moduleName: "@opentui/solid"`); `npm run build` runs the same transform, so
+  `dist/tui.js` is the JS the host used to produce at load time. Keep
+  `tsup.config.ts` matching those two options.
+- JSX props are evaluated once and never re-render. Anything that changes at
+  runtime is written onto the renderable from `sync()` — do not reintroduce
+  signal reads in JSX.
 - Keys arrive twice (renderable `onKeyDown` and keymap layers); per-key guards
   (`guardedNewline`, `guardedTab`, `edgeGuard`) keep one physical key from being
   handled twice, and `closing` keeps Escape one-shot.
@@ -38,8 +42,10 @@ An OpenCode plugin (`opencode-notepad`) with two parts:
 ```sh
 npx tsc --noEmit
 npm test
+npm run build       # dist/ is gitignored; release-check and prepack rebuild it
 ```
 
 `npm test` runs the focused regressions in `scripts/regression.mjs` (Node's own
 type stripping, hence `>=22.18`). `scripts/` is outside `files`, so none of it is
-shipped. Verify UI changes against a real TUI session.
+shipped; `files` allowlists `dist` only. Verify UI changes against a real TUI
+session after `npm run build`.
